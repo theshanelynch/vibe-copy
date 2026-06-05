@@ -1,0 +1,29 @@
+# Binaries
+vibecopy
+vibecopy-amd64
+vibecopy-arm64
+*.exe
+*.dll
+*.so
+*.dylib
+
+# Test coverage
+coverage.out
+coverage.html
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Go
+go.sum
+vendor/
+
+# Build artifacts
+dist/
+build/
+bin/
