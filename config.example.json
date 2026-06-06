@@ -1,0 +1,6 @@
+{
+  "preview_enabled": true,
+  "keybind": "ctrl-c",
+  "password_mask_enabled": true,
+  "default_type": "auto"
+}
