@@ -1,0 +1,6 @@
+    def process_data(items):
+        results = []
+        for item in items:
+            if item.active:
+                results.append(item.value)
+        return results

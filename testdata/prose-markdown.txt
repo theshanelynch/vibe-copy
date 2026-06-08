@@ -1,0 +1,9 @@
+# Deploy Checklist
+
+Before merging, make sure:
+
+- **Tests pass** on CI
+- **Migration** has been reviewed by the DBA
+- `make lint` is clean
+
+Run `make deploy` once approved.

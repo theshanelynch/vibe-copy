@@ -1,0 +1,6 @@
+42  def fibonacci(n):
+43      if n < 2:
+44          return n
+45      return fibonacci(n-1) + fibonacci(n-2)
+46
+47  print(fibonacci(10))

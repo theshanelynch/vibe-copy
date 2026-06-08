@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 	"unicode"
@@ -16,6 +17,7 @@ const (
 	JSON
 	CSV
 	Password
+	Slack
 )
 
 // String returns the string representation of ContentType
@@ -31,119 +33,143 @@ func (ct ContentType) String() string {
 		return "CSV"
 	case Password:
 		return "Password"
+	case Slack:
+		return "Slack"
 	default:
 		return "Auto"
 	}
 }
 
+// codePatterns are compiled once at package init.
+var codePatterns = []*regexp.Regexp{
+	regexp.MustCompile(`\{[^}]+\}`),        // curly braces with content
+	regexp.MustCompile(`\([^)]+\)`),        // parentheses with content
+	regexp.MustCompile(`function\s+\w+`),   // JS/TS function declarations
+	regexp.MustCompile(`const\s+\w+\s*=`), // variable declarations
+	regexp.MustCompile(`def\s+\w+`),        // Python functions
+	regexp.MustCompile(`class\s+\w+`),      // class declarations
+	regexp.MustCompile(`if\s*\(`),          // if statements
+	regexp.MustCompile(`for\s*\(`),         // for loops
+	regexp.MustCompile(`=>`),               // arrow functions
+	regexp.MustCompile(`(?m)^\t`),          // tab-indented line
+	regexp.MustCompile(`(?m)^ {2,}\S`),     // 2+ space indent followed by non-space
+}
+
 // DetectContentType analyzes text and returns the likely content type
 func DetectContentType(text string) ContentType {
-	// Check for password/token (high entropy, single-line, no spaces)
-	if isHighEntropy(text) && !strings.Contains(text, " ") && !strings.Contains(text, "\n") {
-		return Password
-	}
-
-	// Check for JSON
+	// Structured formats first — avoids misclassifying compact JSON or CSV as tokens.
 	if isJSON(text) {
 		return JSON
 	}
-
-	// Check for CSV
 	if isCSV(text) {
 		return CSV
 	}
 
-	// Check for code (common patterns)
+	// Password/token: no spaces, no commas (tokens never contain commas),
+	// and has character-class mix when joined. Newlines are allowed to cover
+	// multi-line JWTs split at column 80.
+	if !strings.Contains(text, " ") && !strings.Contains(text, ",") &&
+		hasCharClassMix(strings.ReplaceAll(text, "\n", "")) {
+		return Password
+	}
+
 	if isCode(text) {
 		return Code
 	}
 
-	// Default to prose
+	if isSlack(text) {
+		return Slack
+	}
+
 	return Prose
 }
 
-// isHighEntropy checks if text looks like a token/password
-// High entropy = mixed case, special chars, no natural language
-func isHighEntropy(text string) bool {
+// isSlack returns true if text carries Slack-specific markup: colon-emoji
+// shortcodes (`:wave:`), @mentions, or #channel references.
+// Requires at least two distinct signals to reduce false positives.
+func isSlack(text string) bool {
+	emojiRe := regexp.MustCompile(`:[a-z][a-z0-9_-]+:`)
+	mentionRe := regexp.MustCompile(`@[A-Za-z0-9._-]+`)
+	channelRe := regexp.MustCompile(`#[a-z][a-z0-9_-]+`)
+
+	signals := 0
+	if len(emojiRe.FindAllString(text, -1)) >= 2 {
+		signals++
+	}
+	if mentionRe.MatchString(text) {
+		signals++
+	}
+	if channelRe.MatchString(text) {
+		signals++
+	}
+	return signals >= 2
+}
+
+// hasCharClassMix returns true if text has at least 3 of: uppercase, lowercase,
+// digit, special char — and is at least 16 chars long. Used for token detection.
+func hasCharClassMix(text string) bool {
 	text = strings.TrimSpace(text)
 	if len(text) < 16 {
 		return false
 	}
 
-	hasUpper := false
-	hasLower := false
-	hasDigit := false
-	hasSpecial := false
-
+	var hasUpper, hasLower, hasDigit, hasSpecial bool
 	for _, r := range text {
-		if unicode.IsUpper(r) {
+		switch {
+		case unicode.IsUpper(r):
 			hasUpper = true
-		}
-		if unicode.IsLower(r) {
+		case unicode.IsLower(r):
 			hasLower = true
-		}
-		if unicode.IsDigit(r) {
+		case unicode.IsDigit(r):
 			hasDigit = true
-		}
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsSpace(r) {
+		case !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsSpace(r):
 			hasSpecial = true
 		}
 	}
 
-	// If it has mixed case + digits + special chars, likely a token
-	entropyScore := 0
-	if hasUpper {
-		entropyScore++
+	score := 0
+	for _, b := range []bool{hasUpper, hasLower, hasDigit, hasSpecial} {
+		if b {
+			score++
+		}
 	}
-	if hasLower {
-		entropyScore++
-	}
-	if hasDigit {
-		entropyScore++
-	}
-	if hasSpecial {
-		entropyScore++
-	}
-
-	return entropyScore >= 3
+	return score >= 3
 }
 
-// isJSON checks if text is valid JSON
+// isJSON returns true if text is valid JSON (uses stdlib parser).
 func isJSON(text string) bool {
 	text = strings.TrimSpace(text)
-	if !strings.HasPrefix(text, "{") && !strings.HasPrefix(text, "[") {
+	if len(text) == 0 {
 		return false
 	}
-	if !strings.HasSuffix(text, "}") && !strings.HasSuffix(text, "]") {
-		return false
-	}
-	return true
+	return json.Valid([]byte(text))
 }
 
-// isCSV checks if text looks like CSV data
+// isCSV returns true if text looks like delimited data.
+// Requires ≥2 lines, ≥2 separators per line, and consistent counts.
 func isCSV(text string) bool {
 	lines := strings.Split(strings.TrimSpace(text), "\n")
 	if len(lines) < 2 {
 		return false
 	}
 
-	// Check if lines have consistent comma/tab separation
-	firstLineCommas := strings.Count(lines[0], ",")
-	firstLineTabs := strings.Count(lines[0], "\t")
+	firstCommas := strings.Count(lines[0], ",")
+	firstTabs := strings.Count(lines[0], "\t")
 
-	if firstLineCommas == 0 && firstLineTabs == 0 {
+	// Require ≥2 separators on the first line to avoid matching function
+	// signatures or similar code that happens to have consistent comma counts.
+	if firstCommas < 2 && firstTabs < 2 {
 		return false
 	}
 
-	// Check consistency across a few lines
-	for i := 1; i < len(lines) && i < 3; i++ {
-		commaCount := strings.Count(lines[i], ",")
-		tabCount := strings.Count(lines[i], "\t")
-
-		if firstLineCommas > 0 && commaCount != firstLineCommas {
+	for i := 1; i < len(lines) && i < 4; i++ {
+		if strings.TrimSpace(lines[i]) == "" {
+			continue
+		}
+		if firstCommas >= 2 && strings.Count(lines[i], ",") != firstCommas {
 			return false
 		}
-		if firstLineTabs > 0 && tabCount != firstLineTabs {
+		if firstTabs >= 2 && strings.Count(lines[i], "\t") != firstTabs {
 			return false
 		}
 	}
@@ -151,68 +177,43 @@ func isCSV(text string) bool {
 	return true
 }
 
-// isCode checks if text looks like code
+// isCode returns true if text contains common programming patterns.
 func isCode(text string) bool {
-	// Common code indicators
-	codePatterns := []string{
-		`\{.*\}`,           // Curly braces
-		`\(.*\)`,           // Parentheses
-		`function\s+\w+`,   // Function declarations
-		`const\s+\w+\s*=`,  // Variable declarations
-		`def\s+\w+`,        // Python functions
-		`class\s+\w+`,      // Class declarations
-		`if\s*\(`,          // If statements
-		`for\s*\(`,         // For loops
-		`=>`,               // Arrow functions
-		`\\n\s{2,}`,        // Indentation (2+ spaces)
-		`\\t`,              // Tab indentation
-	}
-
-	for _, pattern := range codePatterns {
-		if matched, _ := regexp.MatchString(pattern, text); matched {
+	for _, re := range codePatterns {
+		if re.MatchString(text) {
 			return true
 		}
 	}
-
-	// Check for line number patterns (indicates code)
-	if hasLineNumbers(text) {
-		return true
-	}
-
-	return false
+	return hasLineNumbers(text)
 }
 
-// hasLineNumbers detects if text has line number markers
+// hasLineNumbers detects line-number prefixes (Gemini / IDE copy style).
+// Requires >20% of lines to match to avoid false-positives on short prose.
 func hasLineNumbers(text string) bool {
-	// Common line number patterns: "1 ", "42   ", "| 1 "
-	lineNumberPattern := regexp.MustCompile(`^\d+\s+`)
-	pipePattern := regexp.MustCompile(`^\|\s+`)
+	// "1 code" — digit, space, non-space. Excludes "1." and "1)" (prose lists).
+	lineNumRe := regexp.MustCompile(`^\d+ [^ ]`)
+	pipeRe := regexp.MustCompile(`^\|\s+`)
 
 	lines := strings.Split(text, "\n")
-	numberCount := 0
-
+	count := 0
 	for _, line := range lines {
-		if lineNumberPattern.MatchString(line) || pipePattern.MatchString(line) {
-			numberCount++
+		if lineNumRe.MatchString(line) || pipeRe.MatchString(line) {
+			count++
 		}
 	}
-
-	// If more than 30% of lines have numbers, likely line-numbered code
-	return numberCount > 0 && float64(numberCount)/float64(len(lines)) > 0.2
+	return count > 0 && float64(count)/float64(len(lines)) > 0.2
 }
 
 // FormatOptions holds options for formatting
 type FormatOptions struct {
-	ContentType  ContentType
-	MaskPasswords bool
+	ContentType       ContentType
 	RemoveLineNumbers bool
 }
 
 // DefaultFormatOptions returns sensible defaults
 func DefaultFormatOptions() FormatOptions {
 	return FormatOptions{
-		ContentType: Auto,
-		MaskPasswords: true,
+		ContentType:       Auto,
 		RemoveLineNumbers: true,
 	}
 }

@@ -10,12 +10,28 @@ help:
 	@echo "vibecopy - Smart Clipboard Formatter"
 	@echo ""
 	@echo "Usage:"
-	@echo "  make build        - Build binary for current platform"
-	@echo "  make build-macos  - Build for macOS (x86_64 and arm64)"
-	@echo "  make test         - Run tests"
-	@echo "  make install      - Install binary to /usr/local/bin"
-	@echo "  make clean        - Remove build artifacts"
-	@echo "  make run          - Run without installing"
+	@echo "  make build          - Build binary for current platform"
+	@echo "  make build-macos    - Build for macOS (x86_64 and arm64)"
+	@echo "  make build-app      - Build macOS .app bundle (Vibecopy.app)"
+	@echo "  make test           - Run tests"
+	@echo "  make install        - Install binary to ~/.local/bin"
+	@echo "  make install-system - Install binary to /usr/local/bin (requires sudo)"
+	@echo "  make install-app    - Install .app bundle to /Applications/Vibecopy.app"
+	@echo "  make clean          - Remove build artifacts"
+	@echo "  make run            - Run without installing"
+	@echo ""
+	@echo "Daemon lifecycle (launchd-managed):"
+	@echo "  make daemon-install   - Install .app + load launchd + start"
+	@echo "  make daemon-start     - Start the daemon"
+	@echo "  make daemon-stop      - Stop the daemon"
+	@echo "  make daemon-restart   - Rebuild .app + restart (use this during dev)"
+	@echo "  make daemon-status    - Show daemon state + recent logs"
+	@echo "  make daemon-uninstall - Remove launchd plist (leaves .app)"
+	@echo "  make reset            - Full reset to vanilla (wipes app, plist, TCC grants)"
+	@echo ""
+	@echo "Code signing:"
+	@echo "  (ad-hoc signing happens automatically during build-app — free, no Apple ID)"
+	@echo "  (proper Developer ID signing deferred until product is validated)"
 	@echo ""
 
 build:
@@ -36,11 +52,55 @@ test-coverage:
 	$(GO) tool cover -html=coverage.out -o coverage.html
 	@echo "Coverage report generated: coverage.html"
 
+build-app:
+	rm -rf Vibecopy.app
+	mkdir -p Vibecopy.app/Contents/MacOS
+	mkdir -p Vibecopy.app/Contents/Resources
+	$(GO) build $(GOFLAGS) $(LDFLAGS) -o Vibecopy.app/Contents/MacOS/vibecopy .
+	printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+		'<plist version="1.0">' \
+		'<dict>' \
+		'    <key>CFBundleDevelopmentRegion</key>' \
+		'    <string>en</string>' \
+		'    <key>CFBundleExecutable</key>' \
+		'    <string>vibecopy</string>' \
+		'    <key>CFBundleIdentifier</key>' \
+		'    <string>com.vibecopy.daemon</string>' \
+		'    <key>CFBundleInfoDictionaryVersion</key>' \
+		'    <string>6.0</string>' \
+		'    <key>CFBundleName</key>' \
+		'    <string>Vibecopy</string>' \
+		'    <key>CFBundleDisplayName</key>' \
+		'    <string>Vibecopy</string>' \
+		'    <key>CFBundlePackageType</key>' \
+		'    <string>APPL</string>' \
+		'    <key>CFBundleShortVersionString</key>' \
+		'    <string>$(VERSION)</string>' \
+		'    <key>CFBundleVersion</key>' \
+		'    <string>$(VERSION)</string>' \
+		'    <key>CFBundleSignature</key>' \
+		'    <string>????</string>' \
+		'    <key>LSMinimumSystemVersion</key>' \
+		'    <string>11.0</string>' \
+		'    <key>LSUIElement</key>' \
+		'    <true/>' \
+		'    <key>NSHighResolutionCapable</key>' \
+		'    <true/>' \
+		'    <key>NSPrincipalClass</key>' \
+		'    <string>NSApplication</string>' \
+		'</dict>' \
+		'</plist>' > Vibecopy.app/Contents/Info.plist
+	printf 'APPL????' > Vibecopy.app/Contents/PkgInfo
+	@codesign --force --deep --sign - Vibecopy.app 2>/dev/null && echo "Ad-hoc signed Vibecopy.app" || echo "WARN: codesign failed (continuing)"
+	@echo "Built Vibecopy.app"
+
 clean:
 	$(GO) clean
 	rm -f $(BINARY_NAME)
 	rm -f $(BINARY_NAME)-amd64
 	rm -f $(BINARY_NAME)-arm64
+	rm -rf Vibecopy.app
 	rm -f coverage.out coverage.html
 
 install: build
@@ -53,8 +113,86 @@ install-system: build
 	sudo cp $(BINARY_NAME) /usr/local/bin/
 	@echo "Installed to /usr/local/bin/$(BINARY_NAME)"
 
+install-app: build-app
+	rm -rf /Applications/Vibecopy.app
+	cp -R Vibecopy.app /Applications/Vibecopy.app
+	@echo "Installed to /Applications/Vibecopy.app"
+	@echo "Launch with: open /Applications/Vibecopy.app"
+	@echo "Or start the daemon directly: /Applications/Vibecopy.app/Contents/MacOS/vibecopy --daemon"
+
 run: build
 	./$(BINARY_NAME)
+
+# --- Daemon lifecycle (launchd-managed; same path brew services will use) ---
+PLIST_SRC=LaunchAgents/com.vibecopy.daemon.plist
+PLIST_DST=$(HOME)/Library/LaunchAgents/com.vibecopy.daemon.plist
+LAUNCHD_LABEL=gui/$(shell id -u)/com.vibecopy.daemon
+
+daemon-install: install-app
+	@mkdir -p $(HOME)/Library/LaunchAgents
+	@cp $(PLIST_SRC) $(PLIST_DST)
+	@launchctl bootstrap gui/$(shell id -u) $(PLIST_DST) 2>/dev/null || true
+	@launchctl kickstart -k $(LAUNCHD_LABEL)
+	@echo "Daemon installed and started via launchd. View logs: tail -f /tmp/vibecopy.log"
+
+daemon-start:
+	@launchctl bootstrap gui/$(shell id -u) $(PLIST_DST) 2>/dev/null || true
+	@launchctl kickstart $(LAUNCHD_LABEL)
+	@echo "Daemon started"
+
+daemon-stop:
+	@launchctl bootout $(LAUNCHD_LABEL) 2>/dev/null || true
+	@echo "Daemon stopped"
+
+daemon-restart: build-app
+	@rm -rf /Applications/Vibecopy.app
+	@cp -R Vibecopy.app /Applications/Vibecopy.app
+	@launchctl kickstart -k $(LAUNCHD_LABEL) || ( \
+		launchctl bootstrap gui/$(shell id -u) $(PLIST_DST) && \
+		launchctl kickstart $(LAUNCHD_LABEL) )
+	@echo "Daemon restarted (rebuilt .app + kickstart -k)"
+
+daemon-status:
+	@launchctl print $(LAUNCHD_LABEL) 2>/dev/null | grep -E "state|pid|last exit" | head -5 || echo "Daemon not loaded"
+	@echo "--- last 10 log lines ---"
+	@tail -n 10 /tmp/vibecopy.log 2>/dev/null || echo "(no log yet)"
+
+daemon-uninstall:
+	@launchctl bootout $(LAUNCHD_LABEL) 2>/dev/null || true
+	@rm -f $(PLIST_DST)
+	@echo "Daemon uninstalled (plist removed, .app left in place)"
+
+# Full reset to vanilla state — useful for testing the first-run flow from scratch
+# Wipes: launchd entry, plist, .app, accessibility grant, input-monitoring grant,
+# sentinel files. Leaves: the dev binary in the repo, logs, build artifacts.
+reset:
+	@echo "Stopping daemon..."
+	@launchctl bootout $(LAUNCHD_LABEL) 2>/dev/null || true
+	@echo "Removing launchd plist..."
+	@rm -f $(PLIST_DST)
+	@echo "Removing /Applications/Vibecopy.app..."
+	@rm -rf /Applications/Vibecopy.app
+	@echo "Resetting Accessibility grant for com.vibecopy.daemon..."
+	@tccutil reset Accessibility com.vibecopy.daemon 2>/dev/null || echo "  (none recorded)"
+	@echo "Resetting Input Monitoring (ListenEvent) grant for com.vibecopy.daemon..."
+	@tccutil reset ListenEvent com.vibecopy.daemon 2>/dev/null || echo "  (none recorded)"
+	@echo "Removing sentinel files..."
+	@rm -f /tmp/vibecopy.permission-prompted
+	@rm -f /tmp/vibecopy.log
+	@echo ""
+	@echo "✓ Vanilla state restored. Next:"
+	@echo "    make daemon-install   # build .app, install, load launchd, start"
+
+review: build
+	@for f in testdata/*.txt; do \
+		name=$$(basename $$f .txt); \
+		echo ""; \
+		printf '=%.0s' {1..60}; echo ""; \
+		echo "fixture: $$name"; \
+		printf '=%.0s' {1..60}; echo ""; \
+		./$(BINARY_NAME) --fixture $$name --print; \
+		echo ""; \
+	done
 
 deps:
 	$(GO) mod download
@@ -73,4 +211,4 @@ dev-setup: deps
 	@echo "Development environment ready"
 	@echo "Run 'make test' to verify everything works"
 
-.PHONY: all build build-macos test test-verbose test-coverage clean install install-system run deps fmt lint vet dev-setup help
+.PHONY: all build build-macos build-app test test-verbose test-coverage clean install install-system install-app run review deps fmt lint vet dev-setup help daemon-install daemon-start daemon-stop daemon-restart daemon-status daemon-uninstall reset

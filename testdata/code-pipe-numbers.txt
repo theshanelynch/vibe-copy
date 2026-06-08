@@ -1,0 +1,4 @@
+| 1 const config = {
+| 2   host: "localhost",
+| 3   port: 8080,
+| 4 };

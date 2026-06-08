@@ -1,0 +1,7 @@
+Here are some things to consider:
+
+1. First item in the list
+2. Second item with more detail
+3. Third item that goes a bit longer than the others
+
+Some closing thoughts here.

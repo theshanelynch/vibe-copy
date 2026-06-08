@@ -1,0 +1,5 @@
+Hey @sarah and @tom — shipped the fix to #backend-infra :rocket: :white_check_mark:
+
+The API latency is back to normal. Turns out it was the Redis connection pool exhaustion we suspected.
+
+cc @keir for the post-mortem doc — see the thread in #incidents :eyes:

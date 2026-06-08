@@ -1,0 +1,7 @@
+func main() {
+	cfg := loadConfig()
+	if cfg == nil {
+		log.Fatal("missing config")
+	}
+	run(cfg)
+}

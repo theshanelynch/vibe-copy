@@ -1,0 +1,3 @@
+First line with trailing space
+Second line with trailing spaces
+Third line clean

@@ -1,0 +1,4 @@
+Name,Age,City,Role
+Shane,30,Dublin,Engineer
+Alice,28,London,Designer
+Bob,35,NYC,Manager

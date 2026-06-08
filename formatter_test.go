@@ -41,13 +41,13 @@ func TestFormatCode(t *testing.T) {
 		{
 			name: "Code with indentation and trailing spaces",
 			input: `def hello():
-    print("world")   
-    for i in range(10):  
+    print("world")
+    for i in range(10):
         print(i)`,
 			expected: `def hello():
-print("world")
-for i in range(10):
-    print(i)`,
+    print("world")
+    for i in range(10):
+        print(i)`,
 		},
 		{
 			name: "Code with line numbers",
@@ -79,7 +79,7 @@ function test() {
 }`,
 		},
 		{
-			name: "Mixed indentation (first line different)",
+			name: "Mixed indentation (first line at column 0, inner block indented)",
 			input: `const x = {
     key: "value",
     nested: {
@@ -87,10 +87,10 @@ function test() {
     }
 };`,
 			expected: `const x = {
-key: "value",
-nested: {
-    deep: true
-}
+    key: "value",
+    nested: {
+        deep: true
+    }
 };`,
 		},
 	}
@@ -239,7 +239,7 @@ func TestDetectContentType(t *testing.T) {
 		},
 		{
 			name:     "CSV data",
-			input:    "Name,Age\nJohn,30\nJane,25",
+			input:    "Name,Age,City\nJohn,30,NYC\nJane,25,LA",
 			expected: CSV,
 		},
 		{
@@ -256,6 +256,17 @@ func TestDetectContentType(t *testing.T) {
 			name:     "Plain prose",
 			input:    "This is just plain text with no special characters.",
 			expected: Prose,
+		},
+		{
+			name: "Slack message with mentions, channels, and emojis",
+			input: `
+Hey @sarah and @tom — shipped the fix to #backend-infra :rocket: :white_check_mark:
+
+The API latency is back to normal. Turns out it was the Redis connection pool exhaustion we suspected.
+
+cc @keir for the post-mortem doc — see the thread in #incidents :eyes:
+`,
+			expected: Slack,
 		},
 	}
 

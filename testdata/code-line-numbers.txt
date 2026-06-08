@@ -1,0 +1,5 @@
+1 function greet(name) {
+2   const message = "Hello, " + name;
+3   console.log(message);
+4   return message;
+5 }

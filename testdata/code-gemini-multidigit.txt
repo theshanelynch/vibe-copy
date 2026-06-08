@@ -1,0 +1,8 @@
+98  func handleRequest(w http.ResponseWriter, r *http.Request) {
+99      body, err := io.ReadAll(r.Body)
+100     if err != nil {
+101         http.Error(w, "bad request", 400)
+102         return
+103     }
+104     process(body)
+105 }

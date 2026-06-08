@@ -3,6 +3,7 @@ vibe-copy
 vibecopy
 vibecopy-amd64
 vibecopy-arm64
+Vibecopy.app
 *.exe
 *.dll
 *.so

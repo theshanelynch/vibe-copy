@@ -1,0 +1,10 @@
+func (s *UserService) CreateUserWithEmailVerification(ctx context.Context, req *CreateUserRequest, opts ...CreateOption) (*User, error) {
+    if err := s.validator.ValidateCreateUserRequest(req); err != nil {
+        return nil, fmt.Errorf("CreateUserWithEmailVerification: validation failed for email %q: %w", req.Email, err)
+    }
+    user, err := s.repo.InsertUser(ctx, req.Email, req.Name, req.HashedPassword, time.Now().UTC())
+    if err != nil {
+        return nil, err
+    }
+    return user, nil
+}

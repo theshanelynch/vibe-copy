@@ -1,0 +1,3 @@
+This is a very long paragraph that has no internal line breaks and should exceed the typical terminal width of eighty or one hundred and twenty characters when displayed in the vibecopy preview box, causing it to wrap across multiple lines inside the box border.
+
+This second paragraph is also quite long and contains some technical detail about how the clipboard formatter handles content that was copied from a document or web page where the author did not insert manual line breaks at all.

@@ -1,0 +1,5 @@
+{
+  "endpoint": "https://api.example.com/v2/users/search?filter=active&sort=created_at&order=desc&limit=100",
+  "authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyXzEyMzQ1In0.signature",
+  "description": "This field contains a very long human-readable description that was entered by the user without any concern for line length or terminal display width whatsoever"
+}
