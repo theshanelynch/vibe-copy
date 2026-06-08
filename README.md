@@ -1,160 +1,144 @@
 # vibecopy
 
-Smart clipboard formatter for developers. Intelligently strips formatting cruft from terminal output while preserving semantic structure. Perfect for copying code, prose, tokens, and data from Claude, Gemini, and other LLM interfaces.
+A macOS clipboard cleaner for developers. Strips line numbers from Gemini-style
+output, reassembles multi-line JWTs, removes trailing whitespace from code,
+preserves emoji in Slack messages, and gets out of your way. One keystroke,
+zero context switches.
 
-## Features
+## How it works
 
-- **Intelligent content detection** - Automatically identifies code, JSON, CSV, prose, and passwords
-- **Type-specific formatting** - Applies appropriate whitespace rules based on content type
-- **Line number removal** - Strips line numbers from Gemini and LLM-generated code
-- **Password masking** - Shows masked preview for sensitive tokens
-- **Interactive preview** - Review changes before copying
-- **Zero dependencies** - Single binary, no runtime requirements
-- **Lightning fast** - Processes most clipboards in <100ms
+1. Select text in any app
+2. Press **`Opt+C`** — vibecopy copies the selection, detects the content
+   type, formats it, writes the cleaned version back to the clipboard, and
+   shows a native macOS notification
+3. Press **`Cmd+V`** to paste the cleaned content
 
-## Installation
+That's it. Two keystrokes total, no terminal involved.
 
-### Homebrew (Coming Soon)
+## What it cleans
+
+| Content type | Behavior |
+|---|---|
+| **Code** | Strips trailing whitespace, removes line numbers (Gemini-style `42  func`, pipe `\| 1 func`, simple `1 func`), drops markdown fences (` ``` `), removes `> ` quote prefixes, normalizes common block indentation, fixes terminal-copy artifact indent |
+| **Prose / Email** | Removes leading/trailing blank lines, trims per-line trailing whitespace, preserves paragraph breaks and emoji |
+| **JSON** | Same whitespace cleanup as prose; structure preserved |
+| **CSV** | Preserves row/column structure; cleans trailing whitespace |
+| **Slack** | Same as prose — preserves `@mentions`, `#channels`, `:emoji:` shortcodes, unicode emoji |
+| **Password / Token** | Joins multi-line JWTs/keys into a single line, no whitespace |
+
+Detection is automatic via heuristics on the clipboard content.
+
+## Install
+
+### Via Homebrew (preferred — coming soon)
+
 ```bash
-brew install theshanelynch/vibecopy/vibecopy
+brew tap theshanelynch/vibe-copy https://github.com/theshanelynch/vibe-copy
+brew install vibecopy
+brew services start vibecopy
 ```
 
-### From Source
+### From source
+
 ```bash
 git clone https://github.com/theshanelynch/vibe-copy
 cd vibe-copy
-make build
-sudo make install  # Installs to /usr/local/bin
+make daemon-install
 ```
 
-## Usage
+This builds the `Vibecopy.app` bundle, installs to `/Applications`, loads
+the launchd plist, and starts the daemon.
 
-### Basic Usage (Interactive Preview)
-Simply trigger with your configured keybind or run:
+## First-run permission flow
+
+The first time the daemon runs, macOS shows a native prompt:
+
+> Vibecopy would like to control this computer using accessibility features.
+
+Click **Open System Settings**. Vibecopy is already listed in the
+Accessibility pane — just toggle it **ON**. The daemon polls every 500ms and
+picks up the grant within a second, then fires a "Ready" notification.
+
+If you don't trust the binary (it's ad-hoc signed, not Apple-Developer-ID
+signed), macOS Gatekeeper may warn on first launch — right-click
+`Vibecopy.app` → Open the first time.
+
+## Daily use
+
+After install, the daemon runs in the background. You just use `Opt+C`.
+
+Optionally check status:
+
 ```bash
-vibecopy
+make daemon-status    # state + recent logs
+tail -f /tmp/vibecopy.log
 ```
 
-This will:
-1. Read your clipboard
-2. Auto-detect content type
-3. Show an interactive preview
-4. Let you select the content type if needed
-5. Copy the cleaned content back to clipboard on ENTER
-
-### Command Line Options
+If you ever need to stop/restart:
 
 ```bash
-# Skip preview and copy directly
-vibecopy --no-preview
+make daemon-stop
+make daemon-start
+make daemon-restart
+```
 
-# Force specific content type
-vibecopy --type code
-vibecopy --type json
-vibecopy --type prose
+## Uninstall
 
-# Reveal passwords in preview
-vibecopy --reveal
+```bash
+make daemon-uninstall     # remove launchd entry
+rm -rf /Applications/Vibecopy.app
+make reset                # clear macOS accessibility grant
+```
 
-# Show version
+The `make reset` step opens Accessibility settings so you can click `−` on
+the Vibecopy row — Apple doesn't expose an API to remove the row
+programmatically.
+
+## CLI mode (debug)
+
+For testing and corpus review, the binary also runs without the daemon:
+
+```bash
+vibecopy                          # read clipboard, show interactive preview, write on ENTER
+vibecopy --print                  # format clipboard → stdout, no clipboard write
+vibecopy --fixture jwt-token      # load testdata/jwt-token.txt instead of clipboard
+vibecopy --list-fixtures          # show available test fixtures
+vibecopy --type code              # force a specific content type
 vibecopy --version
 ```
 
-## Configuration
+## How it's built
 
-Configuration file: `~/.config/vibecopy/config.json`
+- **Go binary** with cgo bindings to native macOS APIs:
+  - `AXIsProcessTrustedWithOptions` for the permission prompt
+  - `CGEventPost` (private event source) for the synthetic Cmd+C
+  - `NSPasteboard.changeCount` for clipboard-change detection
+  - `NSUserNotificationCenter` for native notifications attributed to Vibecopy.app
+  - `golang.design/x/hotkey` (wraps Carbon `RegisterEventHotKey`) for the global `Opt+C` listener
+- **Vibecopy.app** bundle with `LSUIElement=true` (agent-style, no dock icon)
+- **launchd** for daemon lifecycle (`brew services start vibecopy` uses the same path)
+- **Ad-hoc code signing** during build for stable bundle identity across rebuilds
+- **24+ golden-file test fixtures** in `testdata/` covering each content type
+  plus edge cases (Gemini line numbers with blank source lines, terminal-copy
+  indent artifacts, multi-line JWTs, etc.)
 
-```json
-{
-  "preview_enabled": true,
-  "keybind": "ctrl-c",
-  "password_mask_enabled": true,
-  "default_type": "auto"
-}
-```
+## Limitations
 
-## Supported Content Types
-
-- **Code** - Strips trailing whitespace, removes line numbers, preserves indentation
-- **Prose** - Removes leading/trailing newlines, preserves paragraph structure
-- **JSON** - Removes trailing whitespace, preserves structure
-- **CSV** - Preserves row/column structure, removes trailing whitespace
-- **Password/Token** - Removes all formatting, shows masked in preview
-
-## Examples
-
-### Copy from Claude Code Output
-```
-Terminal output with leading indentation:
-    > const x = 5;
-    > console.log(x);
-
-After vibecopy:
-const x = 5;
-console.log(x);
-```
-
-### Copy from Gemini with Line Numbers
-```
-1 function test() {
-2   return true;
-3 }
-
-After vibecopy:
-function test() {
-  return true;
-}
-```
-
-### Copy Multiline Password
-```
-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9
-.eyJzdWIiOiIxMjM0NTY3ODkwIn0
-.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c
-
-After vibecopy:
-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c
-```
-
-## Development
-
-### Running Tests
-```bash
-make test
-```
-
-### Building
-```bash
-make build
-```
-
-### Building for Distribution
-```bash
-make build-macos
-```
-
-## Phase Roadmap
-
-- **Phase 1 (Current)** - Core formatting logic, CLI, terminal preview
-- **Phase 2** - Native macOS GUI popup, configuration UI, integration with cmux
-- **Phase 3** - Claude API integration for context-aware formatting, advanced heuristics
-
-## Contributing
-
-Contributions welcome! Please:
-1. Fork the repo
-2. Create a feature branch
-3. Add tests for new functionality
-4. Submit a pull request
+- macOS-only (Carbon hotkey + AppKit APIs are macOS-specific)
+- First-launch Gatekeeper warning until proper Apple Developer ID code
+  signing is in place
+- Clipboards over 5MB are skipped (logged + notified, content unchanged) —
+  avoids locking up the daemon on accidental paste of huge logs
+- Non-text clipboard contents (images, file refs) are silently ignored
+- The `Opt+C` hotkey shadows the macOS default for `ç`. To rebind to a
+  different chord, edit `daemon.go` (proper config-file rebinding is a
+  planned addition).
 
 ## License
 
-MIT License - see LICENSE file for details
+MIT.
 
 ## Acknowledgments
 
-Inspired by the pain of copying from LLM terminals. Thanks to the developers of shottr, cmux, and iTerm2 for UI/UX inspiration.
-
----
-
-Made with ❤️ for developers by Shane Lynch
+Born from daily friction copying from Claude, Gemini, and other LLM terminals.
+Inspired by shottr, Maccy, and Rectangle for the menu-bar / hotkey UX model.

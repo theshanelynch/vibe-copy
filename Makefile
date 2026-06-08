@@ -179,9 +179,10 @@ reset:
 	@echo "Removing log + sentinel files..."
 	@rm -f /tmp/vibecopy.log
 	@echo ""
-	@echo "✓ Grants cleared. NOTE: macOS doesn't expose a way to remove the"
-	@echo "  Vibecopy row from the Settings list — only the toggle state is"
-	@echo "  reset. If you want the row gone, click − manually in Settings."
+	@echo "✓ Grants cleared. Opening Accessibility settings — if you want"
+	@echo "  the Vibecopy row gone entirely, select it and click −"
+	@echo "  (Apple doesn't expose a programmatic API to remove the row)."
+	@open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
 	@echo ""
 	@echo "Next:  make daemon-install"
 

@@ -66,6 +66,11 @@ func daemonMain() {
 	}
 }
 
+// maxClipboardBytes caps how much content vibecopy will process per Opt+C.
+// Larger clipboards (logs, transcripts, file dumps) are likely accidental
+// and shouldn't lock up the daemon's read/format/write cycle.
+const maxClipboardBytes = 5 * 1024 * 1024 // 5 MB
+
 // handleHotkey runs the read → detect → format → write → notify loop.
 // Logs errors but never crashes the daemon — a bad clipboard read should
 // not take down the hotkey listener.
@@ -77,11 +82,21 @@ func handleHotkey(cm *ClipboardManager) {
 
 	original, err := cm.Read()
 	if err != nil {
-		log.Printf("clipboard read error: %v", err)
+		// Most common reason on macOS: clipboard holds non-text data
+		// (image, file ref). Silent skip — not an error from the user's POV.
+		log.Printf("clipboard read skipped (likely non-text): %v", err)
 		return
 	}
 	if original == "" {
 		// Silent skip — don't fire a notification for empty clipboard.
+		return
+	}
+	if len(original) > maxClipboardBytes {
+		log.Printf("clipboard too large (%d bytes > %d limit) — skipping format",
+			len(original), maxClipboardBytes)
+		_ = Notify("Vibecopy", "Skipped",
+			fmt.Sprintf("Clipboard too large (%dKB) — left unchanged",
+				len(original)/1024))
 		return
 	}
 
@@ -124,13 +139,20 @@ func waitForAccessibility(timeout time.Duration) bool {
 // triggerSystemCopy posts a synthetic Cmd+C from inside this process via
 // CGEventPost (see sendcopy.go). Runs under our own Accessibility grant,
 // not osascript's — so the user only ever has to authorize Vibecopy.
-// Sleeps briefly to let the focused app process the keystroke and update
-// the system clipboard before we read it.
+// Waits for NSPasteboard.changeCount to increment OR until a short timeout,
+// whichever first — far more reliable than a fixed sleep across varied apps.
 func triggerSystemCopy() {
+	before := PasteboardChangeCount()
 	SendSystemCopy()
-	// Empirically ~80-100ms is enough on Apple Silicon for the clipboard
-	// to reflect the synthetic Cmd+C. 150ms is conservative.
-	time.Sleep(150 * time.Millisecond)
+	deadline := time.Now().Add(300 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if PasteboardChangeCount() != before {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Timeout — no selection or app didn't respond. Continue anyway; the
+	// daemon will operate on whatever's currently on the clipboard.
 }
 
 // summarize builds the notification body — short, factual, content-type aware.

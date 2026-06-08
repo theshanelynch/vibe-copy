@@ -2,9 +2,18 @@ package main
 
 /*
 #cgo CFLAGS: -x objective-c
-#cgo LDFLAGS: -framework CoreGraphics -framework Carbon
+#cgo LDFLAGS: -framework CoreGraphics -framework Carbon -framework AppKit
 
 #include <CoreGraphics/CoreGraphics.h>
+#import <AppKit/AppKit.h>
+
+// pasteboardChangeCount returns NSPasteboard.changeCount — a monotonic
+// counter macOS increments every time the clipboard contents change.
+// Polling this is the reliable way to detect when a synthetic Cmd+C has
+// actually landed, rather than using a fixed sleep.
+static long pasteboardChangeCount(void) {
+    return (long)[[NSPasteboard generalPasteboard] changeCount];
+}
 
 // sendCmdC posts a synthetic Cmd+C keystroke to the focused application
 // using the CGEvent API. Runs inside the calling process — so it uses our
@@ -44,4 +53,11 @@ import "C"
 // chase.
 func SendSystemCopy() {
 	C.sendCmdC()
+}
+
+// PasteboardChangeCount returns NSPasteboard.changeCount. Use this to detect
+// when a synthetic Cmd+C has actually landed (count increments) instead of
+// guessing with a fixed sleep.
+func PasteboardChangeCount() int64 {
+	return int64(C.pasteboardChangeCount())
 }
