@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"fmt"
 	"log"
 	"os"
@@ -55,10 +56,22 @@ func daemonMain() {
 
 	cm := &ClipboardManager{}
 
+	// Write initial state so the menu bar sees us immediately.
+	initialState := State{
+		Running:   true,
+		StartedAt: time.Now(),
+		LastOps:   []OpRecord{},
+	}
+	if err := WriteState(initialState); err != nil {
+		log.Printf("warn: could not write initial state: %v", err)
+	}
+
+	var lastOps []OpRecord
+
 	for {
 		select {
 		case <-hk.Keydown():
-			handleHotkey(cm)
+			lastOps = handleHotkey(cm, lastOps)
 		case <-sigCh:
 			log.Println("shutting down")
 			return
@@ -71,10 +84,51 @@ func daemonMain() {
 // and shouldn't lock up the daemon's read/format/write cycle.
 const maxClipboardBytes = 5 * 1024 * 1024 // 5 MB
 
+// generateID returns a short random hex ID for an op record.
+func generateID() string {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+	return fmt.Sprintf("%x", b)
+}
+
 // handleHotkey runs the read → detect → format → write → notify loop.
-// Logs errors but never crashes the daemon — a bad clipboard read should
-// not take down the hotkey listener.
-func handleHotkey(cm *ClipboardManager) {
+// It reads the control file before processing (to support pause/revert),
+// writes state.json after a successful clean, and returns the updated ops
+// ring buffer. Logs errors but never crashes the daemon.
+func handleHotkey(cm *ClipboardManager, lastOps []OpRecord) []OpRecord {
+	// Check control file — respect pause and revert requests before doing anything.
+	ctrl, err := ReadControl()
+	if err != nil {
+		log.Printf("warn: could not read control: %v", err)
+		// Non-fatal — proceed as if not paused.
+	}
+
+	// Handle pending revert request: if the last op's ID matches, restore the
+	// original clipboard content now (before the new Opt+C cycle).
+	if ctrl.RevertRequestedID != "" && len(lastOps) > 0 {
+		lastOp := lastOps[len(lastOps)-1]
+		if ctrl.RevertRequestedID == lastOp.ID {
+			if err := cm.Write(lastOp.OriginalPreview); err != nil {
+				log.Printf("revert write error: %v", err)
+			} else {
+				log.Printf("reverted op %s — restored original clipboard", lastOp.ID)
+				_ = Notify("Vibecopy", "Reverted", "Original clipboard content restored")
+			}
+			if err := ClearRevertRequest(ctrl); err != nil {
+				log.Printf("warn: could not clear revert request: %v", err)
+			}
+			ctrl.RevertRequestedID = ""
+		}
+	}
+
+	if ctrl.Paused {
+		log.Println("paused — skipping Opt+C")
+		_ = Notify("Vibecopy", "Paused", "Resume via the menu bar to re-enable cleaning")
+		return lastOps
+	}
+
 	// Fire Cmd+C against the focused app so any selection becomes the
 	// clipboard before we read it. If nothing is selected, this is a no-op
 	// and we operate on whatever was already on the clipboard.
@@ -85,11 +139,11 @@ func handleHotkey(cm *ClipboardManager) {
 		// Most common reason on macOS: clipboard holds non-text data
 		// (image, file ref). Silent skip — not an error from the user's POV.
 		log.Printf("clipboard read skipped (likely non-text): %v", err)
-		return
+		return lastOps
 	}
 	if original == "" {
 		// Silent skip — don't fire a notification for empty clipboard.
-		return
+		return lastOps
 	}
 	if len(original) > maxClipboardBytes {
 		log.Printf("clipboard too large (%d bytes > %d limit) — skipping format",
@@ -97,7 +151,7 @@ func handleHotkey(cm *ClipboardManager) {
 		_ = Notify("Vibecopy", "Skipped",
 			fmt.Sprintf("Clipboard too large (%dKB) — left unchanged",
 				len(original)/1024))
-		return
+		return lastOps
 	}
 
 	detected := DetectContentType(original)
@@ -107,16 +161,39 @@ func handleHotkey(cm *ClipboardManager) {
 
 	if err := cm.Write(formatted); err != nil {
 		log.Printf("clipboard write error: %v", err)
-		return
+		return lastOps
 	}
 
 	subtitle := detected.String()
 	body := summarize(detected, len(original), len(formatted))
-
 	log.Printf("cleaned %s · %d → %d bytes", subtitle, len(original), len(formatted))
 	if err := Notify("vibecopy", subtitle, body); err != nil {
 		log.Printf("notify error: %v", err)
 	}
+
+	// Build OpRecord and append to ring buffer.
+	op := OpRecord{
+		ID:              generateID(),
+		Type:            subtitle,
+		OriginalBytes:   len(original),
+		CleanedBytes:    len(formatted),
+		SavedBytes:      len(original) - len(formatted),
+		Timestamp:       time.Now(),
+		OriginalPreview: truncatePreview(original),
+		CleanedPreview:  truncatePreview(formatted),
+	}
+	lastOps = appendOp(lastOps, op)
+
+	// Write updated state so the menu bar / preview window can observe it.
+	state := State{
+		Running: true,
+		LastOps: lastOps,
+	}
+	if err := WriteState(state); err != nil {
+		log.Printf("warn: could not write state: %v", err)
+	}
+
+	return lastOps
 }
 
 // waitForAccessibility polls IsAccessibilityTrusted at 500ms until trusted
