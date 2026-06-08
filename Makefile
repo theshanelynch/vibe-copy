@@ -168,15 +168,15 @@ daemon-uninstall:
 reset:
 	@echo "Stopping daemon..."
 	@launchctl bootout $(LAUNCHD_LABEL) 2>/dev/null || true
+	@echo "Resetting Accessibility grant for com.vibecopy.daemon..."
+	@tccutil reset Accessibility com.vibecopy.daemon || echo "  (tccutil could not resolve — bundle may already be missing)"
+	@echo "Resetting Input Monitoring (ListenEvent) grant for com.vibecopy.daemon..."
+	@tccutil reset ListenEvent com.vibecopy.daemon || echo "  (tccutil could not resolve — bundle may already be missing)"
 	@echo "Removing launchd plist..."
 	@rm -f $(PLIST_DST)
 	@echo "Removing /Applications/Vibecopy.app..."
 	@rm -rf /Applications/Vibecopy.app
-	@echo "Resetting Accessibility grant for com.vibecopy.daemon..."
-	@tccutil reset Accessibility com.vibecopy.daemon 2>/dev/null || echo "  (none recorded)"
-	@echo "Resetting Input Monitoring (ListenEvent) grant for com.vibecopy.daemon..."
-	@tccutil reset ListenEvent com.vibecopy.daemon 2>/dev/null || echo "  (none recorded)"
-	@echo "Removing log + sentinel files..."
+	@echo "Removing log files..."
 	@rm -f /tmp/vibecopy.log
 	@echo ""
 	@echo "✓ Grants cleared. Opening Accessibility settings — if you want"
