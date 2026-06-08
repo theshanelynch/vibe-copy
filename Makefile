@@ -176,12 +176,14 @@ reset:
 	@tccutil reset Accessibility com.vibecopy.daemon 2>/dev/null || echo "  (none recorded)"
 	@echo "Resetting Input Monitoring (ListenEvent) grant for com.vibecopy.daemon..."
 	@tccutil reset ListenEvent com.vibecopy.daemon 2>/dev/null || echo "  (none recorded)"
-	@echo "Removing sentinel files..."
-	@rm -f /tmp/vibecopy.permission-prompted
+	@echo "Removing log + sentinel files..."
 	@rm -f /tmp/vibecopy.log
 	@echo ""
-	@echo "✓ Vanilla state restored. Next:"
-	@echo "    make daemon-install   # build .app, install, load launchd, start"
+	@echo "✓ Grants cleared. NOTE: macOS doesn't expose a way to remove the"
+	@echo "  Vibecopy row from the Settings list — only the toggle state is"
+	@echo "  reset. If you want the row gone, click − manually in Settings."
+	@echo ""
+	@echo "Next:  make daemon-install"
 
 review: build
 	@for f in testdata/*.txt; do \

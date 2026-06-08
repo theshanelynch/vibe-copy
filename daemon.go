@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"os/signal"
 	"syscall"
 	"time"
@@ -122,29 +121,6 @@ func waitForAccessibility(timeout time.Duration) bool {
 	}
 }
 
-// dialogSentinelPath is where we record that the accessibility-permission
-// dialog has been shown to the user during a permission-missing state.
-// Cleared once the daemon successfully registers.
-const dialogSentinelPath = "/tmp/vibecopy.permission-prompted"
-
-func dialogAlreadyShown() bool {
-	_, err := os.Stat(dialogSentinelPath)
-	return err == nil
-}
-
-func markDialogShown() {
-	f, err := os.Create(dialogSentinelPath)
-	if err != nil {
-		log.Printf("warning: could not write dialog sentinel: %v", err)
-		return
-	}
-	_ = f.Close()
-}
-
-func clearDialogShown() {
-	_ = os.Remove(dialogSentinelPath)
-}
-
 // triggerSystemCopy posts a synthetic Cmd+C from inside this process via
 // CGEventPost (see sendcopy.go). Runs under our own Accessibility grant,
 // not osascript's — so the user only ever has to authorize Vibecopy.
@@ -155,26 +131,6 @@ func triggerSystemCopy() {
 	// Empirically ~80-100ms is enough on Apple Silicon for the clipboard
 	// to reflect the synthetic Cmd+C. 150ms is conservative.
 	time.Sleep(150 * time.Millisecond)
-}
-
-// showAccessibilityDialog fires a native macOS dialog explaining the missing
-// permission and offering to open System Settings to the right pane.
-func showAccessibilityDialog() {
-	script := `
-		set theMessage to "vibecopy needs Accessibility permission to register the Opt+C global hotkey.
-
-After granting access, restart vibecopy."
-		set theResult to display dialog theMessage ¬
-			with title "vibecopy" ¬
-			buttons {"Quit", "Open Settings"} ¬
-			default button "Open Settings" ¬
-			with icon caution
-		if button returned of theResult is "Open Settings" then
-			do shell script "open 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'"
-		end if
-	`
-	cmd := exec.Command("osascript", "-e", script)
-	_ = cmd.Run()
 }
 
 // summarize builds the notification body — short, factual, content-type aware.
