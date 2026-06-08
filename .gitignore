@@ -22,8 +22,10 @@ coverage.html
 .DS_Store
 
 # Go
-go.sum
 vendor/
+
+# Personal / private — Shane's strategic notes, not for the repo
+context.md
 
 # Build artifacts
 dist/
