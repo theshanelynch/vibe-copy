@@ -7,8 +7,7 @@
 
     <key>ProgramArguments</key>
     <array>
-        <string>/Applications/Vibecopy.app/Contents/MacOS/vibecopy</string>
-        <string>--daemon</string>
+        <string>/Applications/Vibecopy.app/Contents/MacOS/VibecopyMenu</string>
     </array>
 
     <key>RunAtLoad</key>

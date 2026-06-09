@@ -12,7 +12,8 @@ help:
 	@echo "Usage:"
 	@echo "  make build          - Build binary for current platform"
 	@echo "  make build-macos    - Build for macOS (x86_64 and arm64)"
-	@echo "  make build-app      - Build macOS .app bundle (Vibecopy.app)"
+	@echo "  make build-app      - Build macOS .app bundle (VibecopyMenu + vibecopy)"
+	@echo "  make build-swift    - Build Swift menu bar binary only"
 	@echo "  make test           - Run tests"
 	@echo "  make install        - Install binary to ~/.local/bin"
 	@echo "  make install-system - Install binary to /usr/local/bin (requires sudo)"
@@ -52,11 +53,21 @@ test-coverage:
 	$(GO) tool cover -html=coverage.out -o coverage.html
 	@echo "Coverage report generated: coverage.html"
 
-build-app:
-	rm -rf Vibecopy.app
-	mkdir -p Vibecopy.app/Contents/MacOS
-	mkdir -p Vibecopy.app/Contents/Resources
-	$(GO) build $(GOFLAGS) $(LDFLAGS) -o Vibecopy.app/Contents/MacOS/vibecopy .
+build-swift:
+	@echo "Building Swift menu bar app..."
+	swiftc -O \
+		swift/main.swift \
+		swift/AppDelegate.swift \
+		swift/MenuBarController.swift \
+		swift/PreviewWindow.swift \
+		swift/StateWatcher.swift \
+		-framework Cocoa -framework SwiftUI \
+		-target arm64-apple-macos11 \
+		-o Vibecopy.app/Contents/MacOS/VibecopyMenu
+	@echo "Built VibecopyMenu"
+
+build-app: build-go-daemon build-swift
+	@echo "Writing Info.plist and PkgInfo..."
 	printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
 		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
 		'<plist version="1.0">' \
@@ -64,7 +75,7 @@ build-app:
 		'    <key>CFBundleDevelopmentRegion</key>' \
 		'    <string>en</string>' \
 		'    <key>CFBundleExecutable</key>' \
-		'    <string>vibecopy</string>' \
+		'    <string>VibecopyMenu</string>' \
 		'    <key>CFBundleIdentifier</key>' \
 		'    <string>com.vibecopy.daemon</string>' \
 		'    <key>CFBundleInfoDictionaryVersion</key>' \
@@ -93,7 +104,13 @@ build-app:
 		'</plist>' > Vibecopy.app/Contents/Info.plist
 	printf 'APPL????' > Vibecopy.app/Contents/PkgInfo
 	@codesign --force --deep --sign - Vibecopy.app 2>/dev/null && echo "Ad-hoc signed Vibecopy.app" || echo "WARN: codesign failed (continuing)"
-	@echo "Built Vibecopy.app"
+	@echo "Built Vibecopy.app (VibecopyMenu + vibecopy)"
+
+build-go-daemon:
+	rm -rf Vibecopy.app
+	mkdir -p Vibecopy.app/Contents/MacOS
+	mkdir -p Vibecopy.app/Contents/Resources
+	$(GO) build $(GOFLAGS) $(LDFLAGS) -o Vibecopy.app/Contents/MacOS/vibecopy .
 
 clean:
 	$(GO) clean
@@ -102,6 +119,7 @@ clean:
 	rm -f $(BINARY_NAME)-arm64
 	rm -rf Vibecopy.app
 	rm -f coverage.out coverage.html
+	rm -f swift/*.o swift/*.d  # Swift intermediate objects (if any)
 
 install: build
 	mkdir -p ~/.local/bin
@@ -118,7 +136,7 @@ install-app: build-app
 	cp -R Vibecopy.app /Applications/Vibecopy.app
 	@echo "Installed to /Applications/Vibecopy.app"
 	@echo "Launch with: open /Applications/Vibecopy.app"
-	@echo "Or start the daemon directly: /Applications/Vibecopy.app/Contents/MacOS/vibecopy --daemon"
+	@echo "launchd will run VibecopyMenu, which spawns the Go daemon as a child"
 
 run: build
 	./$(BINARY_NAME)
@@ -214,4 +232,4 @@ dev-setup: deps
 	@echo "Development environment ready"
 	@echo "Run 'make test' to verify everything works"
 
-.PHONY: all build build-macos build-app test test-verbose test-coverage clean install install-system install-app run review deps fmt lint vet dev-setup help daemon-install daemon-start daemon-stop daemon-restart daemon-status daemon-uninstall reset
+.PHONY: all build build-macos build-app build-go-daemon build-swift test test-verbose test-coverage clean install install-system install-app run review deps fmt lint vet dev-setup help daemon-install daemon-start daemon-stop daemon-restart daemon-status daemon-uninstall reset

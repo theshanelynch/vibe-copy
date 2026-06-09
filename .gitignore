@@ -31,3 +31,8 @@ context.md
 dist/
 build/
 bin/
+
+# Swift intermediate build artifacts
+swift/*.o
+swift/*.d
+*.dSYM/
