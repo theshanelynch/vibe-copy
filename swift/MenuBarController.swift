@@ -85,10 +85,6 @@ class MenuBarController: NSObject {
 
         menu.addItem(.separator())
 
-        // Preferences (no-op placeholder)
-        let prefs = NSMenuItem(title: "Open Preferences…", action: #selector(openPreferences), keyEquivalent: ",")
-        menu.addItem(prefs)
-
         // Quit
         menu.addItem(NSMenuItem(title: "Quit Vibecopy", action: #selector(quitApp), keyEquivalent: "q"))
 
@@ -161,13 +157,32 @@ class MenuBarController: NSObject {
         showPreview(for: op)
     }
 
-    @objc private func openPreferences() {
-        // Phase 1.6 — no-op for now.
-        NSLog("VibecopyMenu: preferences not yet implemented")
-    }
-
     @objc private func quitApp() {
-        NSApplication.shared.terminate(self)
+        NSLog("VibecopyMenu: quit requested — killing daemon + bootout launchd")
+
+        // Kill the Go daemon child cleanly BEFORE bootout SIGTERMs us, so
+        // we don't leave it as an orphan.
+        if let app = NSApplication.shared.delegate as? AppDelegate {
+            app.killDaemon()
+        }
+
+        // Unload from launchd. KeepAlive=true would otherwise relaunch us
+        // within 10s after NSApp.terminate. bootout removes the in-memory
+        // service entry AND sends SIGTERM to running instances (us).
+        // The plist on disk stays, so the next login revives Vibecopy.
+        let uid = getuid()
+        let label = "gui/\(uid)/com.vibecopy.daemon"
+        let proc = Process()
+        proc.launchPath = "/bin/launchctl"
+        proc.arguments = ["bootout", label]
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+        } catch {
+            NSLog("VibecopyMenu: bootout failed (%@), falling back to terminate",
+                  error.localizedDescription)
+            NSApplication.shared.terminate(self)
+        }
     }
 
     // MARK: - Preview window

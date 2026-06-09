@@ -31,8 +31,8 @@ help:
 	@echo "  make reset            - Full reset to vanilla (wipes app, plist, TCC grants)"
 	@echo ""
 	@echo "Code signing:"
-	@echo "  (ad-hoc signing happens automatically during build-app — free, no Apple ID)"
-	@echo "  (proper Developer ID signing deferred until product is validated)"
+	@echo "  make sign-setup       - Create self-signed cert (one-time; AX grant survives rebuilds)"
+	@echo "  (without sign-setup, build-app uses ad-hoc; AX re-grant required per rebuild)"
 	@echo ""
 
 build:
@@ -65,6 +65,44 @@ build-swift:
 		-target arm64-apple-macos11 \
 		-o Vibecopy.app/Contents/MacOS/VibecopyMenu
 	@echo "Built VibecopyMenu"
+
+SIGN_IDENTITY=Vibecopy Dev
+KEYCHAIN=$(HOME)/Library/Keychains/login.keychain-db
+
+# Create a self-signed code signing cert "Vibecopy Dev" in the login keychain.
+# Stable identity across rebuilds, so macOS TCC accessibility grants survive
+# every `make daemon-restart`. Free; no Apple Developer ID required.
+# Run once — subsequent build-app invocations detect the cert and sign with it.
+sign-setup:
+	@if security find-certificate -c "$(SIGN_IDENTITY)" "$(KEYCHAIN)" >/dev/null 2>&1; then \
+		echo "✓ '$(SIGN_IDENTITY)' cert already exists in login keychain"; \
+	else \
+		echo "Creating self-signed '$(SIGN_IDENTITY)' code-signing certificate..."; \
+		printf '%s\n' \
+			'[ req ]' \
+			'distinguished_name = req_dn' \
+			'prompt = no' \
+			'x509_extensions = v3_ca' \
+			'[ req_dn ]' \
+			'CN = $(SIGN_IDENTITY)' \
+			'O = Vibecopy' \
+			'[ v3_ca ]' \
+			'basicConstraints = critical, CA:TRUE' \
+			'keyUsage = critical, digitalSignature' \
+			'extendedKeyUsage = codeSigning' \
+			> /tmp/vibecopy-cert.conf; \
+		openssl req -x509 -newkey rsa:2048 -keyout /tmp/vibecopy.key \
+			-out /tmp/vibecopy.crt -days 3650 -nodes \
+			-config /tmp/vibecopy-cert.conf 2>/dev/null; \
+		openssl pkcs12 -export -inkey /tmp/vibecopy.key -in /tmp/vibecopy.crt \
+			-out /tmp/vibecopy.p12 -password pass:vibecopy -legacy 2>/dev/null; \
+		security import /tmp/vibecopy.p12 -k "$(KEYCHAIN)" -P vibecopy \
+			-T /usr/bin/codesign 2>&1; \
+		rm -f /tmp/vibecopy.key /tmp/vibecopy.crt /tmp/vibecopy.p12 /tmp/vibecopy-cert.conf; \
+		echo ""; \
+		echo "✓ Cert installed. build-app will now sign with stable identity."; \
+		echo "  AX grant should persist across rebuilds from this point on."; \
+	fi
 
 build-app: build-go-daemon build-swift
 	@echo "Writing Info.plist and PkgInfo..."
@@ -103,7 +141,13 @@ build-app: build-go-daemon build-swift
 		'</dict>' \
 		'</plist>' > Vibecopy.app/Contents/Info.plist
 	printf 'APPL????' > Vibecopy.app/Contents/PkgInfo
-	@codesign --force --deep --sign - Vibecopy.app 2>/dev/null && echo "Ad-hoc signed Vibecopy.app" || echo "WARN: codesign failed (continuing)"
+	@if security find-certificate -c "$(SIGN_IDENTITY)" "$(KEYCHAIN)" >/dev/null 2>&1; then \
+		codesign --force --deep --sign "$(SIGN_IDENTITY)" Vibecopy.app 2>/dev/null \
+			&& echo "Signed Vibecopy.app with '$(SIGN_IDENTITY)' (stable identity — AX grant persists across rebuilds)" \
+			|| (echo "WARN: signing with '$(SIGN_IDENTITY)' failed, falling back to ad-hoc" && codesign --force --deep --sign - Vibecopy.app 2>/dev/null); \
+	else \
+		codesign --force --deep --sign - Vibecopy.app 2>/dev/null && echo "Ad-hoc signed Vibecopy.app (run 'make sign-setup' for stable identity that survives rebuilds)" || echo "WARN: codesign failed (continuing)"; \
+	fi
 	@echo "Built Vibecopy.app (VibecopyMenu + vibecopy)"
 
 build-go-daemon:
